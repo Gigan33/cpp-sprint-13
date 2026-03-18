@@ -1,6 +1,7 @@
 #include "json_reader.h"
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 
 using namespace std;
 
@@ -24,12 +25,36 @@ void JsonReader::ProcessInput(const json::Document& doc) {
     }
     
     if (root.count("stat_requests")) {
-        json::Array responses = ProcessStatRequests(root.at("stat_requests").AsArray());
+        const auto& stat_requests = root.at("stat_requests").AsArray();
+        if (stat_requests.size() > 2000) {
+            throw runtime_error("Too many stat requests (max 2000)");
+        }
+        json::Array responses = ProcessStatRequests(stat_requests);
         json::Print(json::Document{json::Node(move(responses))}, cout);
     }
 }
 
 void JsonReader::ProcessBaseRequests(const json::Array& requests) {
+    size_t stop_count = 0;
+    size_t bus_count = 0;
+    
+    for (const auto& request : requests) {
+        const auto& request_map = request.AsMap();
+        const string& type = request_map.at("type").AsString();
+        
+        if (type == "Stop") {
+            stop_count++;
+            if (stop_count > 100) {
+                throw runtime_error("Too many stops (max 100)");
+            }
+        } else if (type == "Bus") {
+            bus_count++;
+            if (bus_count > 100) {
+                throw runtime_error("Too many buses (max 100)");
+            }
+        }
+    }
+    
     for (const auto& request : requests) {
         const auto& request_map = request.AsMap();
         const string& type = request_map.at("type").AsString();
@@ -87,6 +112,10 @@ void JsonReader::ProcessBusRequest(const json::Dict& request) {
         stops.push_back(stop_node.AsString());
     }
     
+    if (stops.size() > 100) {
+        throw runtime_error("Too many stops in route (max 100)");
+    }
+    
     catalogue_.AddBusRoute(move(name), stops, is_roundtrip);
 }
 
@@ -134,11 +163,19 @@ void JsonReader::ProcessRoutingSettings(const json::Dict& settings) {
 
 json::Array JsonReader::ProcessStatRequests(const json::Array& requests) {
     json::Array responses;
+    size_t map_count = 0;
     
     for (const auto& request : requests) {
         const auto& request_map = request.AsMap();
         const string& type = request_map.at("type").AsString();
         int id = request_map.at("id").AsInt();
+        
+        if (type == "Map") {
+            map_count++;
+            if (map_count > 2) {
+                throw runtime_error("Too many map requests (max 2)");
+            }
+        }
         
         if (type == "Bus") {
             responses.push_back(ProcessBusStatRequest(request_map, id));
@@ -212,7 +249,7 @@ json::Node JsonReader::ProcessRouteStatRequest(const json::Dict& request, int id
     
     auto route_info = handler_.GetRouteInfo(from, to);
     
-    if (route_info) {  // Проверяем optional, а не items.empty()
+    if (route_info) {
         response["total_time"] = json::Node(route_info->total_time);
         
         json::Array items;

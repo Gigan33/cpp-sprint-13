@@ -1,5 +1,6 @@
 #include "transport_router.h"
 #include <algorithm>
+#include <stdexcept>
 
 TransportRouter::TransportRouter(const TransportCatalogue& catalogue)
     : catalogue_(catalogue) {
@@ -16,8 +17,16 @@ void TransportRouter::BuildGraph() {
     stop_to_bus_vertex_.clear();
 
     const auto& stops = catalogue_.GetAllStops();
+    
+    if (stops.size() > TransportCatalogue::MAX_STOPS) {
+        throw std::runtime_error("Too many stops in graph building");
+    }
 
     size_t vertex_count = stops.size() * 2;
+    if (vertex_count > 200) {
+        throw std::runtime_error("Vertex count exceeds maximum");
+    }
+    
     graph_ = std::make_unique<graph::DirectedWeightedGraph<double>>(vertex_count);
 
     size_t vertex_id = 0;
@@ -69,6 +78,10 @@ void TransportRouter::AddWaitEdge(size_t wait_vertex, size_t bus_vertex, const s
 void TransportRouter::AddBusEdges() {
     const auto& routes = catalogue_.GetAllRoutes();
     
+    if (routes.size() > TransportCatalogue::MAX_BUSES) {
+        throw std::runtime_error("Too many buses in graph building");
+    }
+    
     for (const auto& route : routes) {
         AddBusEdgeForRoute(route);
     }
@@ -78,11 +91,17 @@ void TransportRouter::AddBusEdgeForRoute(const BusRoute& route) {
     const auto& stops = route.stops;
     if (stops.size() < 2) return;
     
+    if (stops.size() > TransportCatalogue::MAX_STOPS_IN_ROUTE) {
+        throw std::runtime_error("Too many stops in route");
+    }
+    
     if (route.is_circular) {
         size_t n = stops.size();
         
         for (size_t i = 0; i < n; ++i) {
-            for (size_t steps = 1; steps < n; ++steps) {
+            size_t max_steps = std::min(n - 1, size_t(50));
+            
+            for (size_t steps = 1; steps <= max_steps; ++steps) {
                 int accumulated_distance = 0;
                 bool valid_route = true;
 
@@ -108,10 +127,12 @@ void TransportRouter::AddBusEdgeForRoute(const BusRoute& route) {
             }
         }
     } else {
+        size_t max_span = std::min(stops.size(), size_t(50));
+        
         for (size_t i = 0; i < stops.size(); ++i) {
             int accumulated_distance = 0;
             
-            for (size_t j = i + 1; j < stops.size(); ++j) {
+            for (size_t j = i + 1; j < stops.size() && (j - i) <= max_span; ++j) {
                 int dist = catalogue_.GetDistanceBetweenStops(
                     stops[j-1]->name, stops[j]->name);
                 if (dist == 0) break;
@@ -124,10 +145,10 @@ void TransportRouter::AddBusEdgeForRoute(const BusRoute& route) {
             }
         }
 
-        for (int i = stops.size() - 1; i >= 0; --i) {
+        for (int i = static_cast<int>(stops.size()) - 1; i >= 0; --i) {
             int accumulated_distance = 0;
             
-            for (int j = i - 1; j >= 0; --j) {
+            for (int j = i - 1; j >= 0 && (i - j) <= static_cast<int>(max_span); --j) {
                 int dist = catalogue_.GetDistanceBetweenStops(
                     stops[j+1]->name, stops[j]->name);
                 if (dist == 0) break;
@@ -144,6 +165,8 @@ void TransportRouter::AddBusEdgeForRoute(const BusRoute& route) {
 
 void TransportRouter::AddBusEdge(const Stop* from_stop, const Stop* to_stop, 
                                 std::string_view bus_number, int span_count, double travel_time) {
+    if (!from_stop || !to_stop) return;
+    
     graph::Edge<double> bus_edge;
     bus_edge.from = GetBusVertexId(from_stop->name);
     bus_edge.to = GetWaitVertexId(to_stop->name);
@@ -185,6 +208,10 @@ std::optional<RouteInfo> TransportRouter::FindRoute(const std::string& from, con
 
     size_t from_wait_vertex = GetWaitVertexId(from);
     size_t to_wait_vertex = GetWaitVertexId(to);
+    
+    if (from_wait_vertex == 0 || to_wait_vertex == 0) {
+        return std::nullopt;
+    }
     
     if (from_wait_vertex == to_wait_vertex) {
         RouteInfo info;
