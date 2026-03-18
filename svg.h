@@ -51,10 +51,7 @@ inline std::ostream& operator<<(std::ostream& out, const Color& color) {
     return out;
 }
 
-// Добавляем константы для часто используемых цветов
 inline const Color NoneColor{std::monostate{}};
-
-// Остальной код без изменений...
 
 struct Point {
     Point() = default;
@@ -193,7 +190,6 @@ protected:
     void RenderAttrs(std::ostream& out) const {
         if (fill_color_) {
             out << " fill=\"";
-            // Используем operator<< для Color
             out << *fill_color_;
             out << "\"";
         }
@@ -293,4 +289,4 @@ private:
 
 void DrawPicture(const std::vector<std::unique_ptr<Drawable>>& picture, ObjectContainer& target);
 
-} // namespace svg
+}
